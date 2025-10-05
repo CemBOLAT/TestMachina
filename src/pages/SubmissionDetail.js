@@ -143,7 +143,29 @@ export default function SubmissionDetail() {
             </Stack>
 
             <Typography variant="h6" fontWeight={700}>{q?.text}</Typography>
-            {q?.image2d && (
+            {/* Yeni: Cloudinary resmi */}
+            {q?.imageUrl && (
+              <Box sx={{ my: 2, display: 'flex', justifyContent: 'center' }}>
+                <Box
+                  component="img"
+                  src={q.imageUrl}
+                  alt="Soru görseli"
+                  sx={{
+                    maxWidth: '100%',
+                    maxHeight: 360,
+                    borderRadius: 2,
+                    objectFit: 'contain',
+                    backgroundColor: '#fff',
+                    p: 1,
+                    boxShadow: '0 6px 18px rgba(0,0,0,0.35)'
+                  }}
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                />
+              </Box>
+            )}
+            {/* Eski format fallback */}
+            {!q?.imageUrl && q?.image2d && (
               <Box sx={{ my: 2, display: 'flex', justifyContent: 'center' }}>
                 <Canvas2DPreview image2d={q.image2d} />
               </Box>

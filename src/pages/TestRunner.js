@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react'; // useRef kaldırıldı
 import { useParams, useNavigate } from 'react-router-dom';
-import { doc, getDoc, Timestamp, addDoc, collection, serverTimestamp, runTransaction, setDoc } from 'firebase/firestore';
+import { doc, getDoc, Timestamp, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
   Box, Container, Paper, Stack, Typography, Alert, Button, CircularProgress, Divider, TextField, RadioGroup, FormControlLabel, Radio, LinearProgress
@@ -28,6 +28,13 @@ export default function TestRunner() {
   const [submitting, setSubmitting] = useState(false);
   const [score, setScore] = useState(null);
   const [submissionId, setSubmissionId] = useState(null);
+
+  // Yeni: 'now' state + periyodik güncelleme (ESLint uyarısını giderir ve zaman ilerledikçe status güncellenir)
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 15000); // 15 sn’de bir güncelle
+    return () => clearInterval(id);
+  }, []);
 
   const normalizeName = (s) => (s || '')
     .trim()
@@ -70,14 +77,13 @@ export default function TestRunner() {
     return () => { active = false; };
   }, [testId]);
 
-  const now = new Date();
   const startAt = useMemo(() => toDate(test?.startAt), [test]);
   const endAt = useMemo(() => toDate(test?.endAt), [test]);
 
   const status = useMemo(() => {
     if (!test) return 'unknown';
-    if (startAt && now < startAt) return 'not-started';
-    if (endAt && now > endAt) return 'ended';
+    if (startAt && now < startAt.getTime()) return 'not-started';
+    if (endAt && now > endAt.getTime()) return 'ended';
     return 'running';
   }, [test, startAt, endAt, now]);
 
@@ -167,11 +173,39 @@ export default function TestRunner() {
                   </Box>
                 </Stack>
                 <Typography variant="h6" fontWeight={700}>{test.questions[current].text}</Typography>
-                {test.questions[current].image2d && (
+
+                {/* Yeni: Cloudinary görseli öncelikli */}
+                {test.questions[current].imageUrl && (
                   <Box sx={{ my: 2, display: 'flex', justifyContent: 'center' }}>
-                    <Canvas2DPreview image2d={test.questions[current].image2d} />
+                    <Box
+                      component="img"
+                      src={test.questions[current].imageUrl}
+                      alt="Soru görseli"
+                      sx={{
+                        maxWidth: '100%',
+                        maxHeight: 360,
+                        borderRadius: 2,
+                        boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
+                        objectFit: 'contain',
+                        backgroundColor: '#fff',
+                        p: 1
+                      }}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
                   </Box>
                 )}
+
+                {/* Eski format (geriye dönük uyumluluk) */}
+                {!test.questions[current].imageUrl && test.questions[current].image2d && (
+                  <Box sx={{ my: 2, display: 'flex', justifyContent: 'center' }}>
+                    {/* Canvas2DPreview kaldırıldı; basit fallback mesajı */}
+                    <Typography variant="caption" color="text.secondary">
+                      Eski format görsel (image2d) artık desteklenmiyor.
+                    </Typography>
+                  </Box>
+                )}
+
                 <RadioGroup
                   value={answers[current]}
                   onChange={(e) => {
@@ -253,66 +287,6 @@ export default function TestRunner() {
           </Stack>
         </Paper>
       </Container>
-    </Box>
-  );
-}
-
-function Canvas2DPreview({ image2d }) {
-  const { w, h, data } = image2d || {};
-  const canvasRef = useRef(null);
-  useEffect(() => {
-    if (!w || !h || !data || !canvasRef.current) return;
-    const canvas = canvasRef.current;
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    const imgData = ctx.createImageData(w, h);
-    // Contrast normalize to avoid very dark images
-    let min = 255, max = 0;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const v = data[y][x] | 0;
-        if (v < min) min = v; if (v > max) max = v;
-      }
-    }
-    const range = Math.max(1, max - min);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const v = data[y][x] | 0;
-        const n = Math.round(((v - min) / range) * 255);
-        const idx = (y * w + x) * 4;
-        imgData.data[idx] = n;
-        imgData.data[idx + 1] = n;
-        imgData.data[idx + 2] = n;
-        imgData.data[idx + 3] = 255;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
-  }, [w, h, data]);
-
-  if (!w || !h || !data) return null;
-  // scale up while centering
-  const maxDisplay = 560; // px
-  const scale = Math.min(maxDisplay / w, maxDisplay / h, 4);
-  const displayW = Math.round(w * scale);
-  const displayH = Math.round(h * scale);
-  return (
-    <Box sx={{
-      p: 1,
-      borderRadius: 2,
-      bgcolor: '#fff',
-      boxShadow: '0 6px 20px rgba(0,0,0,0.25)'
-    }}>
-      <canvas
-        ref={canvasRef}
-        width={w}
-        height={h}
-        style={{
-          width: `${displayW}px`,
-          height: `${displayH}px`,
-          imageRendering: 'pixelated',
-          display: 'block'
-        }}
-      />
     </Box>
   );
 }

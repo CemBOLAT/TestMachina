@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import {
   Box, Container, Paper, Typography, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  IconButton, Stack, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, Button, CircularProgress, Link, Chip, Pagination, TableSortLabel
+  IconButton, Stack, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, Button, CircularProgress, Link,
+  Chip, Pagination, TableSortLabel, Checkbox, Snackbar, Alert as MuiAlert, Backdrop
 } from '@mui/material';
 import DeleteIcon from '@mui/icons-material/DeleteOutline';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -30,6 +31,12 @@ export default function TestResults() {
   const navigate = useNavigate();
   const [sortBy, setSortBy] = useState('title');
   const [sortDir, setSortDir] = useState('asc');
+
+  // Yeni: çoklu seçim / toplu silme / geri bildirim state'leri
+  const [selected, setSelected] = useState([]); // test id list
+  const [multiConfirmOpen, setMultiConfirmOpen] = useState(false);
+  const [multiDeleting, setMultiDeleting] = useState(false);
+  const [snack, setSnack] = useState({ open: false, msg: '', severity: 'success' });
 
   useEffect(() => {
     let active = true;
@@ -94,6 +101,43 @@ export default function TestResults() {
     }
   };
 
+  const toggleSelect = (id) => {
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+  const isAllPageSelected = pageRows.length > 0 && pageRows.every(r => selected.includes(r.id));
+  const isSomePageSelected = pageRows.some(r => selected.includes(r.id)) && !isAllPageSelected;
+  const toggleSelectAllPage = () => {
+    if (isAllPageSelected) {
+      setSelected(prev => prev.filter(id => !pageRows.some(r => r.id === id)));
+    } else {
+      setSelected(prev => {
+        const add = pageRows.filter(r => !prev.includes(r.id)).map(r => r.id);
+        return [...prev, ...add];
+      });
+    }
+  };
+
+  // Toplu silme işlemi
+  const handleBulkDelete = async () => {
+    if (selected.length === 0) return;
+    setMultiDeleting(true);
+    try {
+      // Firestore delete (paralel)
+      await Promise.all(selected.map(id => deleteDoc(doc(db, 'tests', id))));
+      setRows(r => r.filter(x => !selected.includes(x.id)));
+      const removed = selected.length;
+      setSelected([]);
+      setSnack({ open: true, msg: `${removed} test silindi.`, severity: 'success' });
+    } catch (e) {
+      setSnack({ open: true, msg: 'Toplu silme sırasında hata oluştu.', severity: 'error' });
+    } finally {
+      setMultiDeleting(false);
+      setMultiConfirmOpen(false);
+    }
+  };
+
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', px: 2, py: 4,
       background: 'linear-gradient(135deg, #0b1020 0%, #1e1b4b 45%, #3b0764 100%)' }}>
@@ -102,6 +146,16 @@ export default function TestResults() {
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
             <Typography variant="h6" fontWeight={800}>Test Sonuçları</Typography>
             <Stack direction="row" spacing={1} alignItems="center">
+              {selected.length > 0 && (
+                <Button
+                  variant="contained"
+                  color="error"
+                  onClick={() => setMultiConfirmOpen(true)}
+                  disabled={multiDeleting}
+                >
+                  Seçili Sil ({selected.length})
+                </Button>
+              )}
               {loading && <CircularProgress size={20} />}
               <Button variant="outlined" color="inherit" onClick={() => navigate('/admin-panel')}>Geri Gel</Button>
               <Button variant="contained" color="error" onClick={async () => { await signOut(auth); navigate('/admin-login'); }}>Çıkış Yap</Button>
@@ -112,6 +166,14 @@ export default function TestResults() {
             <Table size="small">
               <TableHead>
                 <TableRow>
+                  <TableCell padding="checkbox">
+                    <Checkbox
+                      indeterminate={isSomePageSelected}
+                      checked={isAllPageSelected}
+                      onChange={toggleSelectAllPage}
+                      inputProps={{ 'aria-label': 'Sayfadaki tüm testleri seç' }}
+                    />
+                  </TableCell>
                   <TableCell>Giriş Linki</TableCell>
                   <TableCell sortDirection={sortBy==='title'?sortDir:false}>
                     <TableSortLabel active={sortBy==='title'} direction={sortBy==='title'?sortDir:'asc'} onClick={makeSortHandler('title')}>
@@ -147,48 +209,59 @@ export default function TestResults() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {pageRows.map((t) => (
-                  <TableRow key={t.id} hover sx={{ cursor: 'pointer' }} onClick={(e) => {
-                    // prevent row navigation when clicking inner links/buttons
-                    const tag = (e.target.closest('a,button,svg,path') || {}).tagName;
-                    if (!tag) navigate(`/admin-panel/test-results/${t.id}`);
-                  }}>
-                    <TableCell>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Link component={RouterLink} to={`/t/${t.id}`} target="_blank" rel="noreferrer" underline="hover">
-                          /t/{t.id}
-                        </Link>
-                        <Tooltip title="Dış linkte aç">
-                          <IconButton component={RouterLink} to={`/t/${t.id}`} target="_blank" rel="noreferrer" size="small">
-                            <OpenInNewIcon fontSize="inherit" />
+                {pageRows.map((t) => {
+                  const checked = selected.includes(t.id);
+                  return (
+                    <TableRow
+                      key={t.id}
+                      hover
+                      sx={{ cursor: 'pointer' }}
+                      onClick={(e) => {
+                        const tag = (e.target.closest('a,button,svg,path,input,label') || {}).tagName;
+                        if (!tag) navigate(`/admin-panel/test-results/${t.id}`);
+                      }}
+                      selected={checked}
+                    >
+                      <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={checked}
+                          onChange={() => toggleSelect(t.id)}
+                          inputProps={{ 'aria-label': `Select ${t.title}` }}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Link component={RouterLink} to={`/t/${t.id}`} target="_blank" rel="noreferrer" underline="hover">
+                            /t/{t.id}
+                          </Link>
+                          <Tooltip title="Dış linkte aç">
+                            <IconButton component={RouterLink} to={`/t/${t.id}`} target="_blank" rel="noreferrer" size="small">
+                              <OpenInNewIcon fontSize="inherit" />
+                            </IconButton>
+                          </Tooltip>
+                        </Stack>
+                      </TableCell>
+                      <TableCell>{t.title}</TableCell>
+                      <TableCell sx={{ maxWidth: 360 }}>
+                        <Typography variant="body2" color="text.secondary" noWrap title={t.description}>{t.description}</Typography>
+                      </TableCell>
+                      <TableCell>{t.startAt ? new Date(t.startAt.seconds ? t.startAt.seconds * 1000 : t.startAt).toLocaleString() : '-'}</TableCell>
+                      <TableCell>{t.endAt ? new Date(t.endAt.seconds ? t.endAt.seconds * 1000 : t.endAt).toLocaleString() : '-'}</TableCell>
+                      <TableCell><Chip size="small" label={t._stats?.total ?? 0} /></TableCell>
+                      <TableCell>{typeof t._stats?.avg === 'number' ? t._stats.avg.toFixed(2) : '0.00'}</TableCell>
+                      <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+                        <Tooltip title="Sil">
+                          <IconButton color="error" onClick={() => setConfirm({ open: true, id: t.id, title: t.title })} disabled={multiDeleting}>
+                            <DeleteIcon />
                           </IconButton>
                         </Tooltip>
-                      </Stack>
-                    </TableCell>
-                    <TableCell>{t.title}</TableCell>
-                    <TableCell sx={{ maxWidth: 360 }}>
-                      <Typography variant="body2" color="text.secondary" noWrap title={t.description}>{t.description}</Typography>
-                    </TableCell>
-                    <TableCell>{t.startAt ? new Date(t.startAt.seconds ? t.startAt.seconds * 1000 : t.startAt).toLocaleString() : '-'}</TableCell>
-                    <TableCell>{t.endAt ? new Date(t.endAt.seconds ? t.endAt.seconds * 1000 : t.endAt).toLocaleString() : '-'}</TableCell>
-                    <TableCell>
-                      <Chip size="small" label={t._stats?.total ?? 0} />
-                    </TableCell>
-                    <TableCell>
-                      {typeof t._stats?.avg === 'number' ? t._stats.avg.toFixed(2) : '0.00'}
-                    </TableCell>
-                    <TableCell align="right">
-                      <Tooltip title="Sil">
-                        <IconButton color="error" onClick={() => setConfirm({ open: true, id: t.id, title: t.title })}>
-                          <DeleteIcon />
-                        </IconButton>
-                      </Tooltip>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
                 {!loading && rows.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} align="center">
+                    <TableCell colSpan={9} align="center">
                       <Typography variant="body2" color="text.secondary">Henüz test yok.</Typography>
                     </TableCell>
                   </TableRow>
@@ -211,6 +284,7 @@ export default function TestResults() {
         </Paper>
       </Container>
 
+      {/* Tekil silme dialog (mevcut) */}
       <Dialog open={confirm.open} onClose={() => setConfirm({ open: false, id: null, title: '' })}>
         <DialogTitle>Testi sil</DialogTitle>
         <DialogContent>
@@ -221,23 +295,72 @@ export default function TestResults() {
           <Button
             color="error"
             variant="contained"
-            disabled={deleting}
+            disabled={deleting || multiDeleting}
             onClick={async () => {
               if (!confirm.id) return;
               try {
                 setDeleting(true);
                 await deleteDoc(doc(db, 'tests', confirm.id));
                 setRows((r) => r.filter((x) => x.id !== confirm.id));
+                setSnack({ open: true, msg: 'Test silindi.', severity: 'success' });
                 setConfirm({ open: false, id: null, title: '' });
+                setSelected(sel => sel.filter(id => id !== confirm.id));
+              } catch {
+                setSnack({ open: true, msg: 'Silme hatası.', severity: 'error' });
               } finally {
                 setDeleting(false);
               }
             }}
           >
-            Sil
+            {deleting ? <CircularProgress size={18} /> : 'Sil'}
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Toplu silme onay dialog */}
+      <Dialog open={multiConfirmOpen} onClose={() => multiDeleting ? null : setMultiConfirmOpen(false)}>
+        <DialogTitle>Seçili Testleri Sil</DialogTitle>
+        <DialogContent>
+          <Typography>{selected.length} testi silmek üzeresiniz. Bu işlem geri alınamaz.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={multiDeleting} onClick={() => setMultiConfirmOpen(false)}>Vazgeç</Button>
+          <Button
+            color="error"
+            variant="contained"
+            disabled={multiDeleting}
+            onClick={handleBulkDelete}
+          >
+            {multiDeleting ? <CircularProgress size={18} /> : 'Evet, Sil'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Silme sırasında genel Backdrop */}
+      <Backdrop open={multiDeleting} sx={{ zIndex: (t) => t.zIndex.drawer + 10, color: '#fff' }}>
+        <Stack spacing={2} alignItems="center">
+          <CircularProgress color="inherit" />
+          <Typography variant="body2">Seçili testler siliniyor...</Typography>
+        </Stack>
+      </Backdrop>
+
+      {/* Snackbar geri bildirim */}
+      <Snackbar
+        open={snack.open}
+        autoHideDuration={3000}
+        onClose={() => setSnack(s => ({ ...s, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <MuiAlert
+          onClose={() => setSnack(s => ({ ...s, open: false }))}
+          severity={snack.severity}
+          elevation={6}
+          variant="filled"
+          sx={{ fontWeight: 500 }}
+        >
+          {snack.msg}
+        </MuiAlert>
+      </Snackbar>
     </Box>
   );
 }
